@@ -28,7 +28,7 @@
 #define CAM_UART_NUM 1
 #define CAM_UART_TX_GPIO GPIO_NUM_6   // -> GPIO13 ESP32-CAM
 #define CAM_UART_RX_GPIO GPIO_NUM_5   // <- GPIO33 ESP32-CAM
-#define CAM_UART_BAUD 115200
+#define CAM_UART_BAUD 921600
 
 // Modul WS2812B (8 LED) untuk efek joget. Data di GPIO4, VCC 5V, GND disatukan dengan
 // board. DANCE_LED_BRIGHTNESS (0-255) membatasi arus supaya catu daya tidak drop;
