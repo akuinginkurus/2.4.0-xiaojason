@@ -23,19 +23,12 @@
 
 #define ACTION_BUTTON_GPIO GPIO_NUM_9
 
-// MX1508 dual H-bridge.
-#define MOTOR_LEFT_IN1_PIN GPIO_NUM_5
-#define MOTOR_LEFT_IN2_PIN GPIO_NUM_6
-#define MOTOR_RIGHT_IN1_PIN GPIO_NUM_7
-#define MOTOR_RIGHT_IN2_PIN GPIO_NUM_10
-#define MOTOR_LEFT_INVERT false
-#define MOTOR_RIGHT_INVERT false
-#define MOTOR_PWM_FREQUENCY_HZ 10000
-#define MOTOR_MIN_DUTY_PERCENT 100
-#define MOTOR_MAX_DUTY_PERCENT 100
-#define MOTOR_MAX_RUN_TIME_MS 5000
-#define MOTOR_DIRECTION_DEAD_TIME_MS 120
-#define MOTOR_DUAL_START_STAGGER_MS 40
+// UART ke ESP32-CAM (kamera). Pin ini dulu dipakai motor (GPIO5/6/7/10).
+// GPIO7 dan GPIO10 sekarang kosong (cadangan).
+#define CAM_UART_NUM 1
+#define CAM_UART_TX_GPIO GPIO_NUM_6   // -> GPIO13 ESP32-CAM
+#define CAM_UART_RX_GPIO GPIO_NUM_5   // <- GPIO33 ESP32-CAM
+#define CAM_UART_BAUD 115200
 
 // Modul WS2812B (8 LED) untuk efek joget. Data di GPIO4, VCC 5V, GND disatukan dengan
 // board. DANCE_LED_BRIGHTNESS (0-255) membatasi arus supaya catu daya tidak drop;
