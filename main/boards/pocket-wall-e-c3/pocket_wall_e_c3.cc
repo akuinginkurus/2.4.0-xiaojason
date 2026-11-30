@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <climits>
 #include <stdexcept>
-#include "motor_controller.h"
+#include "remote_camera.h"
 #include "radio_player.h"
 #include "dance_player.h"
 #include "mcp_server.h"
@@ -148,26 +148,9 @@ private:
     esp_lcd_panel_handle_t panel_ = nullptr;
     Display* display_ = nullptr;
     Button action_button_;
-    MotorController* motor_controller_ = nullptr;
+    RemoteCamera* camera_ = nullptr;
     RadioPlayer radio_player_;
     DancePlayer dance_player_;
-
-    
-// Gerakan singkat "senang": putar kiri lalu kanan, selesai di arah semula.
-    // Menunggu motor selesai sebelum kembali.
-    void WiggleBeforeRadio() {
-        if (motor_controller_ == nullptr) {
-            return;
-        }
-        constexpr uint32_t kStepMs = 350;
-        constexpr uint32_t kSettleMs = 350;  // termasuk jeda ganti arah motor
-        motor_controller_->Drive(-100, 100, kStepMs);
-        vTaskDelay(pdMS_TO_TICKS(kStepMs + kSettleMs));
-        motor_controller_->Drive(100, -100, kStepMs);
-        vTaskDelay(pdMS_TO_TICKS(kStepMs + kSettleMs));
-        motor_controller_->Stop();
-        vTaskDelay(pdMS_TO_TICKS(200));  // beri catu daya waktu stabil sebelum audio radio
-    }
 
     void InitializeRadioTools() {
     auto& mcp_server = McpServer::GetInstance();
@@ -181,11 +164,6 @@ private:
         "For 'putar radio 2' use station 2. If the user gives no number, use 1.",
         PropertyList({Property("station", kPropertyTypeInteger, 1, 1, 4)}),
         [this](const PropertyList& properties) -> ReturnValue {
-            // Goyang sebentar dulu, baru radio dinyalakan supaya motor (lonjakan arus)
-            // tidak bentrok dengan audio. Dilewati kalau radio sudah jalan.
-            if (!radio_player_.IsPlaying()) {
-                WiggleBeforeRadio();
-            }
             return radio_player_.StartRadio(properties["station"].value<int>());
         }
     );
@@ -209,8 +187,8 @@ private:
         mcp_server.AddTool(
             "self.dance.play",
             "Make Wall-E dance (joget) while playing its dance song. Use when the user says "
-            "'joget', 'ayo joget', 'goyang' or 'dance'. Wall-E plays the song and moves until "
-            "the song ends; do not use self.wall_e.drive for dancing. After calling this tool, "
+            "'joget', 'ayo joget', 'goyang' or 'dance'. Wall-E plays the song with a light show "
+            "until the song ends. After calling this tool, "
             "answer with at most a few words (for example 'Oke, joget!') and do not call other "
             "tools or ask follow-up questions.",
             PropertyList(),
@@ -219,7 +197,7 @@ private:
                     Application::GetInstance().GetAudioService().IsRadioPlaybackActive()) {
                     throw std::runtime_error("The radio is playing. Stop the radio first, then dance.");
                 }
-                return dance_player_.Start(motor_controller_);
+                return dance_player_.Start(nullptr);
             }
         );
 
@@ -312,8 +290,7 @@ public:
         InitializeButton();
         InitializeRadioTools();
         InitializeDanceTools();
-        motor_controller_ = new MotorController(MOTOR_LEFT_IN1_PIN, MOTOR_LEFT_IN2_PIN,
-                                                MOTOR_RIGHT_IN1_PIN, MOTOR_RIGHT_IN2_PIN);
+        camera_ = new RemoteCamera();
         ESP_LOGI(TAG, "Pocket Wall-E C3 initialized");
     }
 
@@ -331,6 +308,8 @@ Led* GetLed() override {
     }
 
     Display* GetDisplay() override { return display_; }
+
+    Camera* GetCamera() override { return camera_; }
 };
 
 DECLARE_BOARD(PocketWallEC3Board);
