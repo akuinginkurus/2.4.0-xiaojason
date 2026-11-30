@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <climits>
 #include <stdexcept>
+#include "cam_link.h"
 #include "remote_camera.h"
 #include "radio_player.h"
 #include "dance_player.h"
@@ -55,6 +56,17 @@ public:
     }
 
 protected:
+    // Saat radio diputar dan ESP32-CAM sudah tersambung ke speaker Bluetooth, audio dikirim
+    // lewat UART (TX/RX) ke ESP32-CAM, bukan ke MAX98357. Selain itu (suara asisten, joget,
+    // atau Bluetooth belum siap) tetap lewat speaker lokal.
+    int Write(const int16_t* data, int samples) override {
+        if (Application::GetInstance().GetAudioService().IsRadioPlaybackActive() &&
+            CamLink::GetInstance().SendAudio(data, samples, output_sample_rate())) {
+            return samples;
+        }
+        return NoAudioCodecDuplex::Write(data, samples);
+    }
+
     int Read(int16_t* dest, int samples) override {
         std::vector<int32_t> raw(samples);
         size_t bytes_read = 0;
@@ -290,6 +302,7 @@ public:
         InitializeButton();
         InitializeRadioTools();
         InitializeDanceTools();
+        CamLink::GetInstance().Start();
         camera_ = new RemoteCamera();
         ESP_LOGI(TAG, "Pocket Wall-E C3 initialized");
     }
