@@ -120,6 +120,8 @@ public:
 
     void Reboot();
     void WakeWordInvoke(const std::string& wake_word);
+    // Kirim teks yang diketik user ke Xiaozhi (aman dipanggil dari task lain)
+    void SendTextInput(const std::string& text);
     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
     bool CanEnterSleepMode();
     void SendMcpMessage(const std::string& payload);
