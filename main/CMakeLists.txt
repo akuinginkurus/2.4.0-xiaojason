@@ -47,6 +47,7 @@ set(INCLUDE_DIRS "." "display" "display/lvgl_display" "display/lvgl_display/jpg"
 
 # Add board common files
 list(APPEND SOURCES
+    "text_input_server.cc"
     "boards/common/board.cc"
     "boards/common/wifi_board.cc"
     "boards/common/ml307_board.cc"
