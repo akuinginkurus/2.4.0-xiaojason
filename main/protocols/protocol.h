@@ -63,6 +63,8 @@ public:
     virtual void Suspend() {}
     virtual bool SendAudio(std::unique_ptr<AudioStreamPacket> packet) = 0;
     virtual void SendWakeWordDetected(const std::string& wake_word);
+    // Kirim teks ketikan user ke server (dianggap seperti hasil pengenalan suara)
+    void SendTextInput(const std::string& text);
     virtual void SendStartListening(ListeningMode mode);
     virtual void SendStopListening();
     virtual void SendAbortSpeaking(AbortReason reason);
