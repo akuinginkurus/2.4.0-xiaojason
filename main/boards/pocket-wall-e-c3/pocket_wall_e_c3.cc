@@ -760,7 +760,7 @@ public:
 
         // PAJ7620U2 di bus I2C yang sama (alamat 0x73). Bila tidak terpasang,
         // konstruktor hanya mencatat peringatan.
-        constexpr bool kEnableGesture = true;
+        constexpr bool kEnableGesture = false;
         if (kEnableGesture) {
             gesture_ = new Paj7620Gesture(
                 display_i2c_bus_,
