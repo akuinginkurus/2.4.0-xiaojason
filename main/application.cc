@@ -8,6 +8,7 @@
 #include "mqtt_protocol.h"
 #include "settings.h"
 #include "system_info.h"
+#include "text_input_server.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
 #include "youtube_audio_poller.h"
@@ -450,6 +451,15 @@ void Application::HandleActivationDoneEvent() {
 
     // Start YouTube audio player in on-demand mode (idle until user request)
     YouTubeAudioPoller::GetInstance().Start();
+
+    // Server input ketik (http://<IP>:8080)
+    if (TextInputServer::GetInstance().Start()) {
+        std::string url = TextInputServer::GetInstance().GetUrl();
+        if (!url.empty()) {
+            ESP_LOGI(TAG, "Ketik di: %s", url.c_str());
+            display->ShowNotification(url.c_str(), 15000);
+        }
+    }
 }
 
 void Application::ActivationTask() {
@@ -1082,6 +1092,40 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     play_popup_on_listening_ = true;
     SetListeningMode(GetDefaultListeningMode());
 #endif
+}
+
+void Application::SendTextInput(const std::string& text) {
+    if (text.empty()) {
+        return;
+    }
+    Schedule([this, text]() {
+        if (!protocol_) {
+            return;
+        }
+        if (YouTubeAudioPoller::GetInstance().IsPlaying()) {
+            ESP_LOGW(TAG, "Text input ignored: YouTube audio is currently playing");
+            return;
+        }
+
+        auto state = GetDeviceState();
+        if (state == kDeviceStateIdle) {
+            if (!SetDeviceState(kDeviceStateConnecting)) {
+                return;
+            }
+            Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+            if (!protocol_->IsAudioChannelOpened() && !protocol_->OpenAudioChannel()) {
+                SetDeviceState(kDeviceStateIdle);
+                return;
+            }
+            protocol_->SendTextInput(text);
+            SetListeningMode(GetDefaultListeningMode());
+        } else if (state == kDeviceStateListening) {
+            protocol_->SendTextInput(text);
+        } else if (state == kDeviceStateSpeaking) {
+            AbortSpeaking(kAbortReasonNone);
+            protocol_->SendTextInput(text);
+        }
+    });
 }
 
 void Application::HandleStateChangedEvent() {
