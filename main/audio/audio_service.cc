@@ -4,6 +4,7 @@
 #include <esp_log.h>
 #include <esp_system.h>
 #include <cstring>
+#include "text_input_server.h"
 
 #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)        \
     (esp_ae_rate_cvt_cfg_t)                                  \
@@ -58,7 +59,15 @@ static std::mutex g_engine_mutex;
 static volatile bool g_music_mode = false;
 
 void AudioServiceSetMusicMode(bool on) {
+    // Server ketik memakai +-7 KB RAM internal. Saat lagu distreaming RAM
+    // sangat tipis, jadi server dimatikan selama musik dan dinyalakan lagi sesudahnya.
+    if (on) {
+        TextInputServer::GetInstance().Stop();
+    }
     g_music_mode = on;
+    if (!on) {
+        TextInputServer::GetInstance().Start();
+    }
 }
 
 AudioService::AudioService() {
