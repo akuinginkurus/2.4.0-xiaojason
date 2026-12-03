@@ -624,10 +624,14 @@ void Application::InitializeProtocol() {
 
     display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
 
-    if (ota_->HasMqttConfig()) {
-        protocol_ = std::make_unique<MqttProtocol>();
-    } else if (ota_->HasWebsocketConfig()) {
+    // Utamakan WebSocket (TCP): UDP pada MQTT kehilangan paket suara sehingga
+    // ucapan putus-putus. Bila server tidak menyediakannya, pakai MQTT seperti semula.
+    if (ota_->HasWebsocketConfig()) {
         protocol_ = std::make_unique<WebsocketProtocol>();
+        ESP_LOGI(TAG, "Protocol dipakai: WebSocket");
+    } else if (ota_->HasMqttConfig()) {
+        protocol_ = std::make_unique<MqttProtocol>();
+        ESP_LOGI(TAG, "Protocol dipakai: MQTT+UDP (server tidak mengirim konfigurasi WebSocket)");
     } else {
         ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
         protocol_ = std::make_unique<MqttProtocol>();
