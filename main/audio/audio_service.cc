@@ -430,20 +430,54 @@ void AudioService::AudioOutputTask() {
     ESP_LOGW(TAG, "Audio output task stopped");
 }
 
+// Jitter buffer untuk suara xiaozhi: 5 paket x 60 ms = 300 ms, maksimal tunggu 350 ms.
+static constexpr size_t kJitterPrebufferPackets = 5;
+static constexpr int64_t kJitterPrebufferTimeoutUs = 350 * 1000;
+static bool g_jitter_buffering = true;
+static int64_t g_jitter_start_us = 0;
+
 void AudioService::OpusCodecTask() {
     while (true) {
         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
-        audio_queue_cv_.wait(lock, [this]() {
+        // Jitter buffer: tunggu beberapa paket Opus terkumpul sebelum mulai decode,
+        // supaya jaringan yang datang tidak merata tidak membuat suara patah-patah.
+        auto decode_ready = [this]() -> bool {
+            if (audio_decode_queue_.empty() ||
+                audio_playback_queue_.size() >= MAX_PLAYBACK_TASKS_IN_QUEUE) {
+                return false;
+            }
+            if (!g_jitter_buffering) {
+                return true;
+            }
+            const int64_t now_us = esp_timer_get_time();
+            if (g_jitter_start_us == 0) {
+                g_jitter_start_us = now_us;
+            }
+            if (audio_decode_queue_.size() >= kJitterPrebufferPackets ||
+                (now_us - g_jitter_start_us) >= kJitterPrebufferTimeoutUs) {
+                g_jitter_buffering = false;
+                return true;
+            }
+            return false;
+        };
+        audio_queue_cv_.wait_for(lock, std::chrono::milliseconds(40), [this, &decode_ready]() {
             return service_stopped_.load() ||
                    !audio_encode_queue_.empty() ||
-                   (!audio_decode_queue_.empty() && audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE);
+                   decode_ready();
         });
         if (service_stopped_.load()) {
             break;
         }
 
+        // Antrian kosong (selesai bicara atau kehabisan data): siapkan buffer lagi.
+        if (audio_decode_queue_.empty() && audio_playback_queue_.empty() &&
+            !decode_in_flight_ && !output_in_flight_) {
+            g_jitter_buffering = true;
+            g_jitter_start_us = 0;
+        }
+
         /* Decode the audio from decode queue */
-        if (!audio_decode_queue_.empty() && audio_playback_queue_.size() < MAX_PLAYBACK_TASKS_IN_QUEUE) {
+        if (decode_ready()) {
             auto packet = std::move(audio_decode_queue_.front());
             audio_decode_queue_.pop_front();
             decode_in_flight_ = true;
