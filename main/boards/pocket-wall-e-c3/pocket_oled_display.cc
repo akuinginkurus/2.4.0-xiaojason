@@ -1,6 +1,7 @@
 #include "pocket_oled_display.h"
 
 #include "assets/lang_config.h"
+#include <esp_netif.h>
 
 #include <algorithm>
 #include <atomic>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <cstdio>
 #include <string>
 #include <initializer_list>
 
@@ -169,6 +171,33 @@ std::string CurrentClockText() {
     char buffer[8];
     strftime(buffer, sizeof(buffer), "%H:%M", &info);
     return buffer;
+}
+
+// Alamat ketik sekarang, mis. "192.168.1.50:8080" (kosong bila belum konek WiFi).
+std::string CurrentIpText() {
+    esp_netif_t* netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == nullptr) {
+        return "";
+    }
+    esp_netif_ip_info_t info;
+    if (esp_netif_get_ip_info(netif, &info) != ESP_OK || info.ip.addr == 0) {
+        return "";
+    }
+    char buffer[24];
+    snprintf(buffer, sizeof(buffer), IPSTR ":8080", IP2STR(&info.ip));
+    return buffer;
+}
+
+// Teks baris bawah saat standby: jam + alamat ketik.
+std::string StandbyLineText(const std::string& clock) {
+    std::string ip = CurrentIpText();
+    if (ip.empty()) {
+        return clock;
+    }
+    if (clock.empty()) {
+        return ip;
+    }
+    return clock + "  " + ip;
 }
 
 // Gelombang sinus kasar: hasil -127..127, satu putaran = period tick.
@@ -402,7 +431,11 @@ void PocketOledDisplay::SetStatus(const char* status) {
     if (IsClockText(status)) {
         if (standby_mode_ && !music_mode_ && chat_line_ != nullptr) {
             has_chat_text_ = false;
-            lv_label_set_text(chat_line_, status);
+            const std::string line = StandbyLineText(status);
+            // Ganti hanya bila beda, supaya teks berjalan tidak mulai dari awal tiap 10 detik.
+            if (line != lv_label_get_text(chat_line_)) {
+                lv_label_set_text(chat_line_, line.c_str());
+            }
         }
         return;
     }
@@ -444,7 +477,7 @@ void PocketOledDisplay::SetStatus(const char* status) {
         // Saat idle tidak ada teks apa pun selain jam.
         has_chat_text_ = false;
         if (chat_line_ != nullptr) {
-            lv_label_set_text(chat_line_, CurrentClockText().c_str());
+            lv_label_set_text(chat_line_, StandbyLineText(CurrentClockText()).c_str());
         }
         return;
     }
@@ -640,7 +673,7 @@ void PocketOledDisplay::UpdateAnimationFrame() {
             if (chat_line_ != nullptr) {
                 lv_label_set_text(
                     chat_line_,
-                    standby_mode_ ? CurrentClockText().c_str() : "");
+                    standby_mode_ ? StandbyLineText(CurrentClockText()).c_str() : "");
             }
         }
     }
