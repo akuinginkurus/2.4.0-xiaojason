@@ -26,7 +26,7 @@
         "CONNECTION_SUCCESSFUL": "Connection Successful",
         "CONNECTED_TO": "Connected to ",
         "LISTENING": "Menyimak...",
-        "SPEAKING": "Speaking...",
+        "SPEAKING": "Berbicara...",
         "SERVER_NOT_FOUND": "Looking for available service",
         "SERVER_NOT_CONNECTED": "Unable to connect to service, please try again later",
         "SERVER_TIMEOUT": "Waiting for response timeout",
