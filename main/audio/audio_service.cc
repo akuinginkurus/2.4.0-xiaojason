@@ -5,6 +5,24 @@
 #include <esp_system.h>
 #include <cstring>
 #include "text_input_server.h"
+#include <atomic>
+#include <esp_timer.h>
+#include <esp_heap_caps.h>
+
+// ---- Diagnostik suara patah-patah (hanya penghitung, ringan; dicetak dari OpusCodecTask) ----
+namespace {
+std::atomic<uint32_t> g_diag_rx_total{0};        // paket audio masuk ke antrean decode
+std::atomic<uint32_t> g_diag_rx_gap_count{0};    // jeda > 150 ms antar paket masuk (dalam 2 s)
+std::atomic<uint32_t> g_diag_rx_gap_max_ms{0};
+std::atomic<uint32_t> g_diag_drop_full{0};       // paket dibuang karena antrean decode penuh
+std::atomic<uint32_t> g_diag_late_count{0};      // output menunggu data > 150 ms (celah suara)
+std::atomic<uint32_t> g_diag_late_max_ms{0};
+std::atomic<int64_t>  g_diag_last_rx_us{0};
+std::atomic<int64_t>  g_diag_last_out_us{0};
+std::atomic<uint32_t> g_diag_decode_fail{0};
+constexpr int64_t kDiagGapUs = 150 * 1000;       // jeda dianggap "terdengar"
+constexpr int64_t kDiagStreamBreakUs = 2000000;  // jeda > 2 s = stream baru, diabaikan
+}  // namespace
 
 #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)        \
     (esp_ae_rate_cvt_cfg_t)                                  \
@@ -375,6 +393,17 @@ void AudioService::AudioOutputTask() {
         if (service_stopped_.load()) {
             break;
         }
+        {
+            // Hanya penghitung (JANGAN ESP_LOG di sini: stack task ini kecil).
+            const int64_t now_us = esp_timer_get_time();
+            const int64_t last_us = g_diag_last_out_us.load();
+            const int64_t gap_us = now_us - last_us;
+            if (last_us != 0 && gap_us > kDiagGapUs && gap_us < kDiagStreamBreakUs) {
+                ++g_diag_late_count;
+                const uint32_t gap_ms = static_cast<uint32_t>(gap_us / 1000);
+                if (gap_ms > g_diag_late_max_ms.load()) g_diag_late_max_ms.store(gap_ms);
+            }
+        }
 
         auto task = std::move(audio_playback_queue_.front());
         audio_playback_queue_.pop_front();
@@ -404,6 +433,7 @@ void AudioService::AudioOutputTask() {
             }
         }
         codec_->OutputData(task->pcm);
+        g_diag_last_out_us.store(esp_timer_get_time());
 
         /* Update the last output time */
         last_output_time_ = std::chrono::steady_clock::now();
@@ -545,6 +575,7 @@ void AudioService::OpusCodecTask() {
                     }
                     decoded = true;
                 } else {
+                    ++g_diag_decode_fail;
                     ESP_LOGE(TAG, "Failed to decode audio after resize, error code: %d", ret);
                 }
             } else {
@@ -567,8 +598,35 @@ void AudioService::OpusCodecTask() {
             decode_in_flight_ = false;
             debug_statistics_.decode_count++;
             const bool notify_drained = MarkPlaybackDrainedLocked();
+            const unsigned diag_dec_q = static_cast<unsigned>(audio_decode_queue_.size());
+            const unsigned diag_play_q = static_cast<unsigned>(audio_playback_queue_.size());
             audio_queue_cv_.notify_all();
             lock.unlock();
+
+            {
+                // Ringkasan tiap 3 detik selama ada audio masuk. Cara baca:
+                //  gaps>150ms  : paket TTS datang terlambat (jaringan/server/TLS)
+                //  dropFull    : paket dibuang karena antrean decode penuh (datang bergerombol)
+                //  late>150ms  : speaker kehabisan data -> celah suara yang terdengar
+                //  decFail     : gagal decode Opus
+                static int64_t last_diag_us = 0;
+                static uint32_t last_diag_rx = 0;
+                const int64_t now_us = esp_timer_get_time();
+                const uint32_t rx = g_diag_rx_total.load();
+                if (now_us - last_diag_us >= 3000000) {
+                    if (rx != last_diag_rx) {
+                        ESP_LOGI(TAG, "AudioDiag rx=%u gaps>150ms=%u(max %ums) dropFull=%u late>150ms=%u(max %ums) decFail=%u decQ=%u playQ=%u freeSram=%u largest=%u",
+                                 (unsigned)rx, (unsigned)g_diag_rx_gap_count.load(), (unsigned)g_diag_rx_gap_max_ms.load(),
+                                 (unsigned)g_diag_drop_full.load(), (unsigned)g_diag_late_count.load(),
+                                 (unsigned)g_diag_late_max_ms.load(), (unsigned)g_diag_decode_fail.load(),
+                                 diag_dec_q, diag_play_q,
+                                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+                    }
+                    last_diag_rx = rx;
+                    last_diag_us = now_us;
+                }
+            }
 
             if (notify_drained && callbacks_.on_playback_drained) {
                 callbacks_.on_playback_drained();
@@ -726,6 +784,17 @@ void AudioService::PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t
 
 bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait) {
     std::unique_lock<std::mutex> lock(audio_queue_mutex_);
+    {
+        const int64_t now_us = esp_timer_get_time();
+        const int64_t last_us = g_diag_last_rx_us.exchange(now_us);
+        const int64_t gap_us = now_us - last_us;
+        if (last_us != 0 && gap_us > kDiagGapUs && gap_us < kDiagStreamBreakUs) {
+            ++g_diag_rx_gap_count;
+            const uint32_t gap_ms = static_cast<uint32_t>(gap_us / 1000);
+            if (gap_ms > g_diag_rx_gap_max_ms.load()) g_diag_rx_gap_max_ms.store(gap_ms);
+        }
+        ++g_diag_rx_total;
+    }
     if (audio_decode_queue_.size() >= MAX_DECODE_PACKETS_IN_QUEUE) {
         if (wait) {
             audio_queue_cv_.wait(lock, [this]() {
@@ -733,6 +802,7 @@ bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> pa
                        audio_decode_queue_.size() < MAX_DECODE_PACKETS_IN_QUEUE;
             });
         } else {
+            ++g_diag_drop_full;
             return false;
         }
     }
