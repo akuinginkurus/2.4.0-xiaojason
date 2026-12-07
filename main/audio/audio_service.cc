@@ -387,16 +387,20 @@ void AudioService::AudioOutputTask() {
             esp_timer_start_periodic(audio_power_timer_, AUDIO_POWER_CHECK_INTERVAL_MS * 1000);
             codec_->EnableOutput(true);
         }
-        // Penghalus suara musik: low-pass satu kutub (fixed-point, tanpa float).
-        // Meredam desis/"tajam" dari Opus bitrate rendah. Hanya aktif saat mode musik.
-        // Ubah kMusicLpAlpha: makin kecil makin halus/redup (32768 = tanpa filter).
-        //   24000 ~ cutoff 5,2 kHz (tipis) | 18000 ~ 3 kHz (sedang) | 12000 ~ 1,9 kHz (kuat)
+        // Penghalus suara musik: low-pass dua tahap (fixed-point, tanpa float) lalu gain turun.
+        // Dipakai seperti jalur radio: meredam desis Opus bitrate rendah yang terdengar "cempreng"
+        // di speaker kecil, tanpa memotong terlalu rendah. Hanya aktif saat mode musik.
+        // kMusicLpAlpha (Q15, fs 24 kHz): 32768 = tanpa filter.
+        //   26000 ~ 6 kHz per tahap (default) | 21000 ~ 3,8 kHz | 30000 ~ 9 kHz
+        // kMusicGainQ8: 256 = 0 dB, 128 = -6 dB, 100 = -8 dB (sama dengan radio).
         if (g_music_mode) {
-            constexpr int32_t kMusicLpAlpha = 18000;
-            static int32_t lp_state = 0;
+            constexpr int32_t kMusicLpAlpha = 26000;
+            constexpr int32_t kMusicGainQ8 = 128;
+            static int32_t lp1 = 0, lp2 = 0;
             for (auto& sample : task->pcm) {
-                lp_state += (((int32_t)sample - lp_state) * kMusicLpAlpha) >> 15;
-                sample = (int16_t)lp_state;
+                lp1 += (((int32_t)sample - lp1) * kMusicLpAlpha) >> 15;
+                lp2 += ((lp1 - lp2) * kMusicLpAlpha) >> 15;
+                sample = (int16_t)((lp2 * kMusicGainQ8) >> 8);
             }
         }
         codec_->OutputData(task->pcm);
