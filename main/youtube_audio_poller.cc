@@ -525,6 +525,40 @@ bool YouTubeAudioPoller::ReportStatus(const std::string& status, const std::stri
 }
 
 
+// Tangga penurunan bitrate saat jaringan/stream bermasalah: 32k > 24k > 16k > 12k > 8k.
+static std::string NextLowerBitrate(const std::string& br) {
+    if (br == "32k") return "24k";
+    if (br == "24k") return "16k";
+    if (br == "16k") return "12k";
+    return "8k";
+}
+
+// Durasi satu paket Opus (ms) dari byte TOC; hanya 20/40/60 yang dipakai decoder, selain itu 60.
+static int GetOpusPacketDurationMs(const uint8_t* data, size_t size) {
+    if (data == nullptr || size == 0) return 60;
+    const uint8_t toc = data[0];
+    const uint8_t config = toc >> 3;
+    int us;
+    if (config < 12) {
+        static constexpr int kSilk[] = {10000, 20000, 40000, 60000};
+        us = kSilk[config & 0x03];
+    } else if (config < 16) {
+        us = (config & 0x01) ? 20000 : 10000;
+    } else {
+        static constexpr int kCelt[] = {2500, 5000, 10000, 20000};
+        us = kCelt[config & 0x03];
+    }
+    int frames = 1;
+    switch (toc & 0x03) {
+        case 0: frames = 1; break;
+        case 1:
+        case 2: frames = 2; break;
+        case 3: frames = (size >= 2) ? (data[1] & 0x3f) : 1; break;
+    }
+    const int ms = us * frames / 1000;
+    return (ms == 20 || ms == 40 || ms == 60) ? ms : 60;
+}
+
 void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::string& title, const std::string& duration) {
     auto& app = Application::GetInstance();
     auto display = Board::GetInstance().GetDisplay();
@@ -637,9 +671,14 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
     size_t free_sram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
 
     // Prioritaskan bitrate 16k untuk kualitas audio jernih dan lancar seperti semula
-    std::string current_bitrate = "16k";
+    // Bitrate awal untuk C3. Naikkan/turunkan kMusicStartBitrate untuk uji kualitas suara.
+    // Server asli membatasi C3 maksimal 16k; 24k/32k adalah percobaan (cek log OpusHead & sr).
+    static const char* const kMusicStartBitrate = "24k";
+    std::string current_bitrate = kMusicStartBitrate;
     if (rssi < -78 || free_sram < 26000) {
         current_bitrate = "12k";
+    } else if (rssi < -70) {
+        current_bitrate = "16k";
     }
     ESP_LOGI(TAG, "Adaptive Profile Selected: RSSI=%d dBm, FreeSRAM=%u B -> Bitrate=%s (Original High Quality)",
              rssi, (unsigned int)free_sram, current_bitrate.c_str());
@@ -651,6 +690,8 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
     // Never download more than this far ahead of real-time playback (keeps the decode queue small)
     static const int64_t kMaxLeadUs = 1000000;
     auto ogg_buf = std::make_unique<uint8_t[]>(kOggBufCap);
+    float frame_sec = 0.060f;       // diperbarui dari durasi paket Opus yang terdeteksi
+    int detected_frame_ms = 60;
 
     size_t total_bytes_streamed = 0;
     int frames_pushed = 0;
@@ -662,7 +703,7 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
 
     int last_status_sec = -1;
     auto update_duration_progress = [&](int frames) {
-        int cur_sec = (int)(frames * 0.060f);
+        int cur_sec = (int)(frames * frame_sec);
         current_duration_sec_ = cur_sec;
         if (cur_sec != last_status_sec) {
             last_status_sec = cur_sec;
@@ -707,7 +748,7 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
             active_http_ = http.get();
         }
 
-        float start_sec = frames_pushed * 0.060f;
+        float start_sec = frames_pushed * frame_sec;
         char url_buf[256];
         std::string mac = SystemInfo::GetMacAddress();
         std::string chip = CONFIG_IDF_TARGET;
@@ -755,7 +796,7 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
             http->Close();
             if (http_status == 416) {
                 // Requested offset is past the end of the audio: the song is over.
-                ESP_LOGI(TAG, "HTTP 416 at %.2fs: treating as end of song", frames_pushed * 0.060f);
+                ESP_LOGI(TAG, "HTTP 416 at %.2fs: treating as end of song", frames_pushed * frame_sec);
                 break;
             }
             if (frames_pushed > 0 && downshift_retries < kMaxRetries && !abort_requested_.load()) {
@@ -827,14 +868,12 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
                         last_audio_active_us = now_us;
                     } else if (now_us - last_audio_active_us > 3500000) { // 3.5s speaker silence tolerates jitter without premature drop
                         ESP_LOGW(TAG, "Audio starvation detected! Speaker is silent at br=%s, auto-recovering...", current_bitrate.c_str());
-                        if (current_bitrate == "16k") current_bitrate = "12k";
-                        else if (current_bitrate == "12k") current_bitrate = "8k";
-                        else current_bitrate = "8k";
+                        current_bitrate = NextLowerBitrate(current_bitrate);
 
                         need_downshift = true;
                         if (current_bitrate == "8k") downshift_retries++;
                         ESP_LOGW(TAG, "Watchdog recovered stream by downshifting/reconnecting to %s at %.2fs",
-                                 current_bitrate.c_str(), frames_pushed * 0.060f);
+                                 current_bitrate.c_str(), frames_pushed * frame_sec);
                         break;
                     }
                 }
@@ -860,14 +899,12 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
                     ESP_LOGW(TAG, "HTTP read error or stream closed (ret=%d, total=%u, frames=%d)",
                              n, (unsigned int)total_bytes_streamed, frames_pushed);
                     if (frames_pushed > 10) {
-                        if (current_bitrate == "16k") current_bitrate = "12k";
-                        else if (current_bitrate == "12k") current_bitrate = "8k";
-                        else current_bitrate = "8k";
+                        current_bitrate = NextLowerBitrate(current_bitrate);
 
                         need_downshift = true;
                         if (current_bitrate == "8k") downshift_retries++;
                         ESP_LOGW(TAG, "Connection interrupted mid-stream! Downshifting to %s at %.2fs",
-                                 current_bitrate.c_str(), frames_pushed * 0.060f);
+                                 current_bitrate.c_str(), frames_pushed * frame_sec);
                     } else if (downshift_retries < kMaxRetries) {
                         need_downshift = true;
                         downshift_retries++;
@@ -880,19 +917,19 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
                     // YouTube CDN sometimes drops TCP prematurely after 1-2 minutes.
                     // Auto-resume from offset start_sec if frames were pushed.
                     const bool near_song_end = total_duration_sec_ > 0 &&
-                        (frames_pushed * 0.060f) >= (float)total_duration_sec_ - 4.0f;
+                        (frames_pushed * frame_sec) >= (float)total_duration_sec_ - 4.0f;
                     if (near_song_end) {
                         ESP_LOGI(TAG, "EOF near end of song (%.2fs of %ds): finishing normally",
-                                 frames_pushed * 0.060f, total_duration_sec_);
+                                 frames_pushed * frame_sec, total_duration_sec_);
                     }
                     if (!near_song_end && frames_pushed > 0 && session_bytes > 0 && eof_retries < 2 && !abort_requested_.load()) {
                         eof_retries++;
                         need_downshift = true;
                         ESP_LOGI(TAG, "Potential premature EOF from YouTube/CDN! Auto-resuming at %.2fs (probe %d/2)...",
-                                 frames_pushed * 0.060f, eof_retries);
+                                 frames_pushed * frame_sec, eof_retries);
                     } else {
                         if (session_bytes == 0 && frames_pushed > 0) {
-                            ESP_LOGI(TAG, "Confirmed end of audio stream at %.2fs", frames_pushed * 0.060f);
+                            ESP_LOGI(TAG, "Confirmed end of audio stream at %.2fs", frames_pushed * frame_sec);
                         }
                         need_downshift = false;
                     }
@@ -1001,14 +1038,23 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
                         (void)codec;
                         packet->sample_rate = (sample_rate == 8000 || sample_rate == 12000 || sample_rate == 16000 ||
                                                sample_rate == 24000 || sample_rate == 48000) ? sample_rate : 16000;
-                        packet->frame_duration = 60;
+                        {
+                            const int dur_ms = GetOpusPacketDurationMs(pkt_ptr, pkt_len);
+                            if (dur_ms != detected_frame_ms) {
+                                ESP_LOGI(TAG, "Opus frame duration detected: %d ms (sr=%d, br=%s)",
+                                         dur_ms, sample_rate, current_bitrate.c_str());
+                                detected_frame_ms = dur_ms;
+                                frame_sec = dur_ms / 1000.0f;
+                            }
+                        }
+                        packet->frame_duration = detected_frame_ms;
                         packet->payload.assign(pkt_ptr, pkt_ptr + pkt_len);
 
                         if (is_prebuffering) {
                             prebuffer.push_back(std::move(packet));
                             if (prebuffer.size() >= prebuffer_target) {
                                 ESP_LOGI(TAG, "Pre-buffer ready (%u frames, ~%u ms), flushing to decoder (br=%s)",
-                                         (unsigned int)prebuffer.size(), (unsigned int)(prebuffer.size() * 60), current_bitrate.c_str());
+                                         (unsigned int)prebuffer.size(), (unsigned int)(prebuffer.size() * detected_frame_ms), current_bitrate.c_str());
                                 for (auto& p : prebuffer) {
                                     app.GetAudioService().PushPacketToDecodeQueue(std::move(p), true);
                                     frames_pushed++;
@@ -1092,7 +1138,7 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
     is_playing_ = false;
     AudioServiceSetMusicMode(false);
 
-    int final_sec = (int)(frames_pushed * 0.060f);
+    int final_sec = (int)(frames_pushed * frame_sec);
     std::string final_dur_str = FormatSecondsToDuration(final_sec);
     current_duration_sec_ = final_sec;
 
