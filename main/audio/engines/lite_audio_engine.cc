@@ -1,3 +1,5 @@
+#include <new>
+#include <esp_timer.h>
 #include "lite_audio_engine.h"
 
 #include <esp_log.h>
@@ -127,24 +129,37 @@ void LiteAudioEngine::OutputRawAudio(const std::vector<int16_t>& data) {
     }
 
     std::lock_guard<std::mutex> lock(output_mutex_);
-    const size_t channels = codec_->input_channels();
-    if (channels <= 1) {
-        output_buffer_.insert(output_buffer_.end(), data.begin(), data.end());
-    } else {
-        for (size_t i = 0; i < data.size(); i += channels) {
-            output_buffer_.push_back(data[i]);
-        }
-    }
-
-    while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
-        if (output_buffer_.size() == static_cast<size_t>(frame_samples_)) {
-            output_callback_(std::move(output_buffer_));
-            output_buffer_.clear();
-            output_buffer_.reserve(frame_samples_);
+    // RAM internal C3 terfragmentasi (blok terbesar bisa < 2 KB). Alokasi yang gagal tidak
+    // boleh melempar std::bad_alloc sampai ke task audio_input (itu membuat perangkat abort()
+    // dan reboot). Kalau gagal: buang frame mic ini dan kosongkan buffer.
+    try {
+        const size_t channels = codec_->input_channels();
+        if (channels <= 1) {
+            output_buffer_.insert(output_buffer_.end(), data.begin(), data.end());
         } else {
-            output_callback_(std::vector<int16_t>(
-                output_buffer_.begin(), output_buffer_.begin() + frame_samples_));
-            output_buffer_.erase(output_buffer_.begin(), output_buffer_.begin() + frame_samples_);
+            for (size_t i = 0; i < data.size(); i += channels) {
+                output_buffer_.push_back(data[i]);
+            }
         }
+
+        while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
+            if (output_buffer_.size() == static_cast<size_t>(frame_samples_)) {
+                output_callback_(std::move(output_buffer_));
+                output_buffer_.clear();
+                output_buffer_.reserve(frame_samples_);
+            } else {
+                output_callback_(std::vector<int16_t>(
+                    output_buffer_.begin(), output_buffer_.begin() + frame_samples_));
+                output_buffer_.erase(output_buffer_.begin(), output_buffer_.begin() + frame_samples_);
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        static int64_t last_log_us = 0;
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - last_log_us > 3000000) {
+            last_log_us = now_us;
+            ESP_LOGW("LiteAudioEngine", "Out of memory in OutputRawAudio, mic frame dropped");
+        }
+        output_buffer_.clear();
     }
 }
