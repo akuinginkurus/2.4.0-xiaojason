@@ -526,6 +526,10 @@ bool YouTubeAudioPoller::ReportStatus(const std::string& status, const std::stri
 
 
 // Tangga penurunan bitrate saat jaringan/stream bermasalah: 32k > 24k > 16k > 12k > 8k.
+// Setelah lagu selesai: true = langsung buka WebSocket & mode listening (boros RAM, bisa membuat
+// alokasi TLS gagal dan reboot di C3). false = kembali standby; tekan tombol untuk bicara.
+static constexpr bool kAutoListenAfterSong = false;
+
 static std::string NextLowerBitrate(const std::string& br) {
     if (br == "32k") return "24k";
     if (br == "24k") return "16k";
@@ -1153,10 +1157,10 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
         ESP_LOGI(TAG, ">> DETEKSI: Lagu YouTube \"%s\" SELESAI DIPUTAR secara normal (Durasi: %s / %s, Total Frames: %d) <<",
                  title.c_str(), final_dur_str.c_str(), total_duration_str_.c_str(), frames_pushed);
         if (display != nullptr) {
-            display->ShowNotification("Lagu Selesai, Mendengarkan...", 3000);
+            display->ShowNotification(kAutoListenAfterSong ? "Lagu Selesai, Mendengarkan..." : "Lagu Selesai", 3000);
             display->SetChatMessage("assistant", "");
             display->SetChatMessage("system", "");
-            display->SetStatus("Mendengarkan...");
+            display->SetStatus(kAutoListenAfterSong ? "Mendengarkan..." : Lang::Strings::STANDBY);
             display->SetEmotion("neutral");
         }
     } else if (was_aborted) {
@@ -1188,7 +1192,7 @@ void YouTubeAudioPoller::StreamAudio(const std::string& video_id, const std::str
     ReportStatus(end_status, video_id);
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    if (playback_succeeded && !was_aborted) {
+    if (kAutoListenAfterSong && playback_succeeded && !was_aborted) {
         // Otomatis langsung masuk ke mode LISTENING HANYA jika lagu benar-benar sudah selesai diputar!
         ESP_LOGI(TAG, ">> DETEKSI: Lagu selesai diputar -> LANGSUNG MASUK KE MODE LISTENING <<");
         app.Schedule([&app]() {
