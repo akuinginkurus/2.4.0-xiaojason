@@ -23,4 +23,12 @@ insert_before(
     'elseif(CONFIG_BOARD_TYPE_ESP32CAM_XIAOZHI)\n'
     '    set(BOARD_DIR "esp32cam-xiaozhi")\n',
 )
+# Aktifkan driver kamera untuk ESP32 biasa (bawaan hanya ESP32-S3)
+p = Path("main/idf_component.yml")
+s = p.read_text(encoding="utf-8")
+old = "  espressif/esp32-camera:\n    version: ^2.1.7\n    rules:\n    - if: target in [esp32s3]\n"
+if s.count(old) != 1:
+    raise SystemExit("Entri esp32-camera tidak ditemukan di idf_component.yml")
+p.write_text(s.replace(old, old.replace("[esp32s3]", "[esp32, esp32s3]")), encoding="utf-8")
+
 print("Board esp32cam-xiaozhi terdaftar")
