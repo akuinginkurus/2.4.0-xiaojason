@@ -1,0 +1,13 @@
+{
+    "type": "esp32cam-xiaozhi",
+    "target": "esp32",
+    "builds": [
+        {
+            "name": "esp32cam-xiaozhi",
+            "sdkconfig_append": [
+                "CONFIG_SPIRAM=y",
+                "CONFIG_WAKE_WORD_DISABLED=y"
+            ]
+        }
+    ]
+}
