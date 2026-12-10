@@ -3,6 +3,7 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
+#include "cam_camera.h"
 
 #include <driver/i2s_std.h>
 #include <esp_log.h>
@@ -45,6 +46,7 @@ public:
 class Esp32CamBoard : public WifiBoard {
 private:
     Button talk_button_;
+    CamCamera* camera_ = nullptr;
 
     void InitializeButtons() {
         // Klik: mulai/berhenti bicara. Saat baru menyala, klik = mode atur WiFi.
@@ -64,6 +66,11 @@ public:
         gpio_set_direction(FLASH_LED_GPIO, GPIO_MODE_OUTPUT);
         gpio_set_level(FLASH_LED_GPIO, 0);
         InitializeButtons();
+        camera_ = new CamCamera();
+    }
+
+    virtual Camera* GetCamera() override {
+        return camera_;
     }
 
     virtual AudioCodec* GetAudioCodec() override {
