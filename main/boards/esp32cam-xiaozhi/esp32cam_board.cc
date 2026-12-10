@@ -4,6 +4,8 @@
 #include "button.h"
 #include "config.h"
 #include "cam_camera.h"
+#include "web_stream.h"
+#include "mcp_server.h"
 #include "led/led.h"
 
 #include <driver/i2s_std.h>
@@ -140,6 +142,14 @@ public:
     Esp32CamBoard() : talk_button_(TALK_BUTTON_GPIO) {
         InitializeButtons();
         camera_ = new CamCamera();
+        web_stream::Init();
+        McpServer::GetInstance().AddTool(
+            "self.camera.get_web_address",
+            "Get the web address of the live camera video. Use it when the user asks for the camera address.",
+            PropertyList(),
+            [](const PropertyList&) -> ToolResult {
+                return web_stream::Address();
+            });
     }
 
     virtual Led* GetLed() override {
