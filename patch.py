@@ -31,4 +31,17 @@ if s.count(old) != 1:
     raise SystemExit("Entri esp32-camera tidak ditemukan di idf_component.yml")
 p.write_text(s.replace(old, old.replace("[esp32s3]", "[esp32, esp32s3]")), encoding="utf-8")
 
+# Halaman video: server web dan nama esp32cam.local (mDNS)
+insert_before(
+    "main/CMakeLists.txt",
+    "                        esp_app_format\n",
+    "                        esp_http_server\n"
+    "                        esp_wifi\n",
+)
+insert_before(
+    "main/idf_component.yml",
+    "  espressif/esp32-camera:\n",
+    "  espressif/mdns: ^1.8.0\n",
+)
+
 print("Board esp32cam-xiaozhi terdaftar")
