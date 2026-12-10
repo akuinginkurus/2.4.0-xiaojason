@@ -4,8 +4,11 @@
 #include "button.h"
 #include "config.h"
 #include "cam_camera.h"
+#include "led/led.h"
 
 #include <driver/i2s_std.h>
+#include <driver/ledc.h>
+#include <esp_timer.h>
 #include <esp_log.h>
 
 #define TAG "Esp32CamBoard"
@@ -51,6 +54,71 @@ public:
     }
 };
 
+// Indikator status memakai LED flash (GPIO4), diredupkan agar tidak silau.
+// Menyala = silakan bicara. Berkedip = tunggu. Mati = siaga atau sedang menjawab.
+class StatusLed : public Led {
+private:
+    static constexpr uint32_t kDuty = 8;   // 0-255, naikkan kalau kurang terang
+    esp_timer_handle_t timer_ = nullptr;
+    bool lit_ = false;
+
+    void Set(bool on) {
+        lit_ = on;
+        ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1, on ? kDuty : 0);
+        ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_1);
+    }
+
+public:
+    StatusLed() {
+        // Timer dan channel 0 sudah dipakai kamera, jadi pakai nomor 1
+        ledc_timer_config_t timer_cfg = {};
+        timer_cfg.speed_mode = LEDC_LOW_SPEED_MODE;
+        timer_cfg.duty_resolution = LEDC_TIMER_8_BIT;
+        timer_cfg.timer_num = LEDC_TIMER_1;
+        timer_cfg.freq_hz = 5000;
+        timer_cfg.clk_cfg = LEDC_AUTO_CLK;
+        ESP_ERROR_CHECK(ledc_timer_config(&timer_cfg));
+
+        ledc_channel_config_t channel_cfg = {};
+        channel_cfg.gpio_num = FLASH_LED_GPIO;
+        channel_cfg.speed_mode = LEDC_LOW_SPEED_MODE;
+        channel_cfg.channel = LEDC_CHANNEL_1;
+        channel_cfg.timer_sel = LEDC_TIMER_1;
+        channel_cfg.duty = 0;
+        ESP_ERROR_CHECK(ledc_channel_config(&channel_cfg));
+
+        esp_timer_create_args_t args = {};
+        args.callback = [](void* arg) {
+            auto* led = static_cast<StatusLed*>(arg);
+            led->Set(!led->lit_);
+        };
+        args.arg = this;
+        args.name = "status_led";
+        ESP_ERROR_CHECK(esp_timer_create(&args, &timer_));
+    }
+
+    void OnStateChanged() override {
+        esp_timer_stop(timer_);   // aman walau timer tidak berjalan
+        switch (Application::GetInstance().GetDeviceState()) {
+            case kDeviceStateListening:
+                Set(true);
+                break;
+            case kDeviceStateConnecting:
+                Set(true);
+                esp_timer_start_periodic(timer_, 150 * 1000);   // kedip cepat
+                break;
+            case kDeviceStateWifiConfiguring:
+            case kDeviceStateActivating:
+                Set(true);
+                esp_timer_start_periodic(timer_, 700 * 1000);   // kedip lambat
+                break;
+            default:
+                Set(false);
+                break;
+        }
+    }
+};
+
 class Esp32CamBoard : public WifiBoard {
 private:
     Button talk_button_;
@@ -70,11 +138,13 @@ private:
 
 public:
     Esp32CamBoard() : talk_button_(TALK_BUTTON_GPIO) {
-        gpio_reset_pin(FLASH_LED_GPIO);
-        gpio_set_direction(FLASH_LED_GPIO, GPIO_MODE_OUTPUT);
-        gpio_set_level(FLASH_LED_GPIO, 0);
         InitializeButtons();
         camera_ = new CamCamera();
+    }
+
+    virtual Led* GetLed() override {
+        static StatusLed led;
+        return &led;
     }
 
     virtual Camera* GetCamera() override {
