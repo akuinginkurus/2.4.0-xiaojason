@@ -1,0 +1,27 @@
+name: Build ESP32-CAM Xiaozhi
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Daftarkan board
+        run: python3 patch.py
+
+      - name: Compile
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          python scripts/build.py esp32cam-xiaozhi --name esp32cam-xiaozhi --language id-ID
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-esp32cam
+          path: build/merged-binary.bin
+          if-no-files-found: error
