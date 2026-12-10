@@ -6,6 +6,9 @@
             "name": "esp32cam-xiaozhi",
             "sdkconfig_append": [
                 "CONFIG_SPIRAM=y",
+                "CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y",
+                "CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y",
+                "CONFIG_CAMERA_OV2640_SUPPORT=y",
                 "CONFIG_WAKE_WORD_DISABLED=y"
             ]
         }
