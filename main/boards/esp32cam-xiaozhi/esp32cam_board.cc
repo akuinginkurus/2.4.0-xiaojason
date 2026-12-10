@@ -41,6 +41,14 @@ public:
         ESP_ERROR_CHECK(i2s_channel_init_std_mode(rx_handle_, &std_cfg));
         ESP_LOGI(TAG, "Audio I2S1 siap");
     }
+
+    // Mic jangan pernah dimatikan: pada ESP32 clock-nya berbagi dengan speaker,
+    // sehingga suara bisa macet setelah 15 detik (hemat daya bawaan).
+    void EnableInput(bool enable) override {
+        if (enable) {
+            NoAudioCodec::EnableInput(true);
+        }
+    }
 };
 
 class Esp32CamBoard : public WifiBoard {
