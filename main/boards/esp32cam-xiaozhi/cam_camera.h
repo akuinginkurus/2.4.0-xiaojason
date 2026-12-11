@@ -7,11 +7,13 @@
 
 #include <esp_camera.h>
 #include <esp_log.h>
+#include <mutex>
 
 class CamCamera : public Camera {
 private:
     camera_fb_t* fb_ = nullptr;
     bool ready_ = false;
+    std::mutex start_mutex_;
     std::string explain_url_;
     std::string explain_token_;
 
@@ -23,7 +25,13 @@ private:
     }
 
 public:
-    CamCamera() {
+    // Kamera TIDAK dinyalakan saat boot: ia mengganggu WiFi saat mode pengaturan.
+    // Dipanggil setelah WiFi tersambung (atau saat pertama kali memotret).
+    bool Start() {
+        std::lock_guard<std::mutex> lock(start_mutex_);
+        if (ready_) {
+            return true;
+        }
         camera_config_t config = {};
         config.pin_pwdn = 32;
         config.pin_reset = -1;
@@ -54,10 +62,11 @@ public:
         esp_err_t err = esp_camera_init(&config);
         if (err != ESP_OK) {
             ESP_LOGE("CamCamera", "Kamera gagal: 0x%x", err);
-            return;
+            return false;
         }
         ready_ = true;
         ESP_LOGI("CamCamera", "Kamera siap");
+        return true;
     }
 
     void SetExplainUrl(const std::string& url, const std::string& token) override {
@@ -66,7 +75,7 @@ public:
     }
 
     bool Capture() override {
-        if (!ready_) {
+        if (!Start()) {
             return false;
         }
         // Buang 2 frame lama supaya yang dikirim gambar terbaru
