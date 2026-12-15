@@ -430,10 +430,30 @@ bool sesameControllerInit() {
         return false;
     }
 
-    if (!initPca9685()) {
-    ESP_LOGW(TAG,
-             "PCA9685 belum siap; OLED tetap diaktifkan");
-    s_pca = nullptr;
+    ESP_LOGI(TAG, "Pindai I2C: OLED 0x%02X %s, PCA9685 0x%02X %s",
+             XSESAME_OLED_I2C_ADDRESS,
+             i2c_master_probe(s_bus, XSESAME_OLED_I2C_ADDRESS, 100) == ESP_OK
+                 ? "TERDETEKSI" : "TIDAK ADA",
+             XSESAME_PCA9685_ADDRESS,
+             i2c_master_probe(s_bus, XSESAME_PCA9685_ADDRESS, 100) == ESP_OK
+                 ? "TERDETEKSI" : "TIDAK ADA");
+
+    bool pcaOk = false;
+    for (int attempt = 1; attempt <= 3 && !pcaOk; ++attempt) {
+        pcaOk = initPca9685();
+        if (!pcaOk) {
+            ESP_LOGW(TAG, "PCA9685 tidak merespons (percobaan %d/3)",
+                     attempt);
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+    }
+
+    if (!pcaOk) {
+        ESP_LOGE(TAG,
+                 "PCA9685 TIDAK TERDETEKSI di 0x%02X: SERVO TIDAK AKAN "
+                 "BERGERAK. Cek VCC/GND/SDA/SCL PCA9685 dan jumper alamat.",
+                 XSESAME_PCA9685_ADDRESS);
+        s_pca = nullptr;
     }
 
     s_commandQueue = xQueueCreate(
@@ -463,8 +483,8 @@ bool sesameControllerInit() {
     s_initialized = true;
     setFace("idle");
 
-    ESP_LOGI(TAG,
-             "SSD1306, PCA9685, dan antrean perintah siap");
+    ESP_LOGI(TAG, "SSD1306 siap, PCA9685 %s, antrean perintah siap",
+             pcaOk ? "siap" : "TIDAK siap");
 
     return true;
 }
