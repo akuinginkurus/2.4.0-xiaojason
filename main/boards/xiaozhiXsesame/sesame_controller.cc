@@ -332,6 +332,17 @@ static String normalizeCommand(String command) {
     return command;
 }
 
+// Gerakan jalan/belok memakai pressingCheck("forward"/"backward"/
+// "left"/"right"), jadi currentCommand harus memakai nama Inggris.
+// Tanpa ini, "maju" dkk langsung berhenti di tengah pose.
+static String canonicalMoveCommand(const String& command) {
+    if (command == "maju") return "forward";
+    if (command == "mundur") return "backward";
+    if (command == "kiri") return "left";
+    if (command == "kanan") return "right";
+    return command;
+}
+
 static void executeSesameCommand(
     const String& requestedCommand) {
     if (!s_initialized) {
@@ -339,7 +350,8 @@ static void executeSesameCommand(
         return;
     }
 
-    String command = normalizeCommand(requestedCommand);
+    String command = canonicalMoveCommand(
+        normalizeCommand(requestedCommand));
     currentCommand = command;
 
     if (command == "rest" || command == "istirahat") {
@@ -435,7 +447,7 @@ bool sesameControllerInit() {
     BaseType_t taskResult = xTaskCreate(
         sesameCommandWorker,
         "sesame_cmd",
-        4096,
+        6144,
         nullptr,
         4,
         &s_commandTask
